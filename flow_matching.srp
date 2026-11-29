@@ -1,0 +1,16 @@
+{
+    name: "flow_matching",
+    version: "0.1.0",
+    description: "Flow matching: time schedules, probability paths, training objectives, velocity fields, and numerical integration",
+    author: "Silver",
+    copyright: "Copyright 2026",
+    type: "quicksilver",
+    entry: "src/probability_path.sr",
+    sources: [
+        "src"
+    ],
+    imports: [
+        "deps/ndarray.qs"
+    ],
+    output: "flow_matching.qs"
+}

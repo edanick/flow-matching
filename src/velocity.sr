@@ -1,0 +1,36 @@
+mod export velocity;
+
+import * from ndarray;
+
+import * from schedule;
+import * from probability_path;
+
+public class ConditionalVelocityField {
+    private prop AffinePath path;
+    private prop float64[] source;
+    private prop float64[] target;
+
+    construct(AffinePath path, float64[] source, float64[] target) {
+        requireSameLength(source, target, "the source and the target sample");
+        this.path = path;
+        this.source = source;
+        this.target = target;
+    }
+
+    public AffinePath path() {
+        return this.path;
+    }
+
+    public float64[] source() {
+        return this.source;
+    }
+
+    public float64[] target() {
+        return this.target;
+    }
+
+    public float64[] velocity(float64[] state, float64 time) {
+        ScheduleCoefficients coefficients = this.path.timeSchedule().coefficients(time);
+        return addScaledVectors(scaleVector(this.source, coefficients.sigmaDerivative()), this.target, coefficients.alphaDerivative());
+    }
+}

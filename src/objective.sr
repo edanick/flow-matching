@@ -1,0 +1,38 @@
+mod export objective;
+
+import * from math;
+
+import * from ndarray;
+
+import { LengthException } from exception;
+
+public float64 velocityMatchingLoss(float64[] predictedVelocity, float64[] expectedVelocity, float64 weight = 1.0) {
+    requireSameLength(predictedVelocity, expectedVelocity, "the predicted and the expected velocity");
+    return weight * mean(squaredDifferences(predictedVelocity, expectedVelocity));
+}
+
+public float64 batchVelocityMatchingLoss(float64[][] predictedVelocities, float64[][] expectedVelocities) {
+    if (predictedVelocities.length != expectedVelocities.length) {
+        throw new LengthException("the predicted and the expected batches: " + predictedVelocities.length + " and " + expectedVelocities.length + " samples");
+    }
+    float64 total = 0.0;
+    int count = 0;
+    for (int index = 0; index < predictedVelocities.length; index++) {
+        requireSameLength(predictedVelocities[index], expectedVelocities[index], "the predicted and the expected velocity");
+        float64[] differences = squaredDifferences(predictedVelocities[index], expectedVelocities[index]);
+        total += math.sum(differences);
+        count += differences.length;
+    }
+    if (count == 0) {
+        return 0.0;
+    }
+    return total / float64(count);
+}
+
+public float64[] sampleTrainingTimes(int count, RandomSource random) {
+    float64[] times = [];
+    for (int index = 0; index < count; index++) {
+        times.add(random.next());
+    }
+    return times;
+}

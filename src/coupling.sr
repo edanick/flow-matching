@@ -1,0 +1,69 @@
+mod export coupling;
+
+import * from ndarray;
+
+import { LengthException } from exception;
+
+enum CouplingKind {
+    Identity,
+    NearestSource
+}
+
+public class CoupledBatch {
+    public prop float64[][] sources;
+    public prop float64[][] targets;
+
+    construct(float64[][] sources, float64[][] targets) {
+        this.sources = sources;
+        this.targets = targets;
+    }
+}
+
+public class SourceTargetCoupling {
+    private prop CouplingKind kind;
+
+    construct(CouplingKind kind) {
+        this.kind = kind;
+    }
+
+    public static SourceTargetCoupling identity() {
+        return new SourceTargetCoupling(CouplingKind.Identity);
+    }
+
+    public static SourceTargetCoupling nearestSource() {
+        return new SourceTargetCoupling(CouplingKind.NearestSource);
+    }
+
+    public CouplingKind kind() {
+        return this.kind;
+    }
+
+    public CoupledBatch couple(float64[][] sources, float64[][] targets) {
+        if (sources.length != targets.length) {
+            throw new LengthException("the source and the target batch: " + sources.length + " and " + targets.length + " samples");
+        }
+        if (this.kind == CouplingKind.Identity || sources.length == 0) {
+            return new CoupledBatch(sources, targets);
+        }
+        float64[][] pairedSources = [];
+        float64[][] pairedTargets = [];
+        for (int target = 0; target < targets.length; target++) {
+            int closest = 0;
+            float64 closestDistance = squaredDistance(sources[0], targets[target]);
+            for (int candidate = 1; candidate < sources.length; candidate++) {
+                float64 distance = squaredDistance(sources[candidate], targets[target]);
+                if (distance < closestDistance) {
+                    closest = candidate;
+                    closestDistance = distance;
+                }
+            }
+            pairedSources.add(sources[closest]);
+            pairedTargets.add(targets[target]);
+        }
+        return new CoupledBatch(pairedSources, pairedTargets);
+    }
+}
+
+private float64 squaredDistance(float64[] left, float64[] right) {
+    return sumOfSquares(subtractVectors(left, right));
+}

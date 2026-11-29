@@ -1,0 +1,325 @@
+import * from ndarray;
+import * from math;
+
+import { ArgumentException, ArgumentOutOfRangeException, LengthException } from exception;
+
+import * from schedule;
+import * from probability_path;
+import * from velocity;
+import * from integration;
+import * from objective;
+import * from coupling;
+
+void main() {
+    scheduleChecks();
+    pathChecks();
+    conversionChecks();
+    objectiveChecks();
+    integrationChecks();
+    couplingChecks();
+    numericCoreChecks();
+}
+
+void scheduleChecks() {
+    TimeSchedule linear = TimeSchedule.linear();
+    ScheduleCoefficients atQuarter = linear.coefficients(0.25);
+    printline("linear alpha: " + atQuarter.alpha());
+    printline("linear sigma: " + atQuarter.sigma());
+    printline("linear alpha rate: " + atQuarter.alphaDerivative());
+    printline("linear sigma rate: " + atQuarter.sigmaDerivative());
+    requireClose(atQuarter.alpha(), 0.25, 1e-12, "the linear schedule alpha at a quarter");
+    requireClose(atQuarter.sigma(), 0.75, 1e-12, "the linear schedule spread at a quarter");
+    requireClose(atQuarter.alphaDerivative(), 1.0, 1e-12, "the linear schedule alpha rate");
+    requireClose(atQuarter.sigmaDerivative(), -1.0, 1e-12, "the linear schedule spread rate");
+
+    TimeSchedule polynomial = TimeSchedule.polynomial(2.0);
+    ScheduleCoefficients atHalf = polynomial.coefficients(0.5);
+    printline("polynomial alpha: " + atHalf.alpha());
+    printline("polynomial sigma: " + atHalf.sigma());
+    requireClose(atHalf.alpha(), 0.25, 1e-12, "the polynomial schedule alpha at a half");
+    requireClose(atHalf.sigma(), 0.75, 1e-12, "the polynomial schedule spread at a half");
+    requireClose(atHalf.alphaDerivative(), 1.0, 1e-12, "the polynomial schedule alpha rate");
+    requireClose(atHalf.sigmaDerivative(), -1.0, 1e-12, "the polynomial schedule spread rate");
+
+    TimeSchedule variance = TimeSchedule.variancePreserving(0.1, 20.0);
+    ScheduleCoefficients varianceStart = variance.coefficients(0.0);
+    ScheduleCoefficients varianceEnd = variance.coefficients(1.0);
+    printline("variance preserving alpha at the start: " + varianceStart.alpha());
+    printline("variance preserving spread at the start: " + varianceStart.sigma());
+    printline("variance preserving alpha at the end: " + varianceEnd.alpha());
+    printline("variance preserving spread at the end: " + varianceEnd.sigma());
+    requireTrue(varianceStart.alpha() < 0.01, "the variance preserving schedule starts with a weak signal");
+    requireClose(varianceEnd.alpha(), 1.0, 1e-12, "the variance preserving schedule alpha at the end");
+    requireClose(varianceEnd.sigma(), 0.0, 1e-12, "the variance preserving schedule spread at the end");
+
+    TimeSchedule linearVariance = TimeSchedule.linearVariancePreserving();
+    ScheduleCoefficients linearVarianceHalf = linearVariance.coefficients(0.5);
+    printline("linear variance preserving alpha: " + linearVarianceHalf.alpha());
+    printline("linear variance preserving spread: " + linearVarianceHalf.sigma());
+    requireClose(linearVarianceHalf.alpha(), 0.5, 1e-12, "the linear variance preserving schedule alpha");
+    requireClose(linearVarianceHalf.sigma(), 0.8660254037844387, 1e-12, "the linear variance preserving schedule spread");
+    requireClose(linearVarianceHalf.sigmaDerivative(), -0.5773502691896257, 1e-12, "the linear variance preserving schedule spread rate");
+
+    TimeSchedule cosine = TimeSchedule.cosine();
+    ScheduleCoefficients cosineHalf = cosine.coefficients(0.5);
+    printline("cosine alpha: " + cosineHalf.alpha());
+    printline("cosine sigma: " + cosineHalf.sigma());
+    printline("cosine alpha rate: " + cosineHalf.alphaDerivative());
+    requireClose(cosineHalf.alpha(), 0.7071067811865476, 1e-12, "the cosine schedule alpha at a half");
+    requireClose(cosineHalf.sigma(), 0.7071067811865476, 1e-12, "the cosine schedule spread at a half");
+    requireClose(cosineHalf.alphaDerivative(), 1.1107207345395915, 1e-12, "the cosine schedule alpha rate");
+
+    TimeSchedule[] schedules = [
+        linear,
+        polynomial,
+        variance,
+        linearVariance,
+        cosine
+    ];
+    for (int index = 0; index < schedules.length; index++) {
+        ScheduleCoefficients coefficients = schedules[index].coefficients(0.3);
+        float64 recovered = schedules[index].timeFromSignalToNoise(coefficients.signalToNoiseRatio());
+        printline("recovered time: " + recovered);
+        requireClose(recovered, 0.3, 1e-9, "the schedule recovered its own time from the signal to noise ratio");
+    }
+
+    bool refusedDegree = false;
+    try {
+        TimeSchedule.polynomial(0.0);
+    } catch (ArgumentOutOfRangeException e) {
+        refusedDegree = true;
+        printline("refused degree: " + e.message);
+    }
+    requireTrue(refusedDegree, "a polynomial degree of zero is refused");
+
+    bool refusedBetas = false;
+    try {
+        TimeSchedule.variancePreserving(20.0, 0.1);
+    } catch (ArgumentOutOfRangeException e) {
+        refusedBetas = true;
+        printline("refused betas: " + e.message);
+    }
+    requireTrue(refusedBetas, "an upper beta below the lower one is refused");
+}
+
+void pathChecks() {
+    AffinePath path = AffinePath.linear();
+    float64[] source = [1.0, 2.0];
+    float64[] target = [3.0, 4.0];
+    PathSample sample = path.sample(source, target, 0.25);
+    printline("path state: " + sample.state());
+    printline("path velocity: " + sample.velocity());
+    requireClose(sample.state()[0], 1.5, 1e-12, "the sampled state at a quarter");
+    requireClose(sample.state()[1], 2.5, 1e-12, "the sampled state at a quarter");
+    requireClose(sample.velocity()[0], 2.0, 1e-12, "the conditional velocity at a quarter");
+    requireClose(sample.velocity()[1], 2.0, 1e-12, "the conditional velocity at a quarter");
+
+    float64[][] sources = [
+        [1.0, 2.0],
+        [0.0, 1.0]
+    ];
+    float64[][] targets = [
+        [3.0, 4.0],
+        [2.0, 2.0]
+    ];
+    float64[] times = [0.25, 0.75];
+    PathSample[] batch = path.sampleBatch(sources, targets, times);
+    printline("batch size: " + batch.length);
+    printline("batch state: " + batch[1].state());
+    requireTrue(batch.length == 2, "the sampled batch holds one sample per entry");
+    requireClose(batch[1].state()[0], 1.5, 1e-12, "the second sampled state");
+    requireClose(batch[1].state()[1], 1.75, 1e-12, "the second sampled state");
+
+    bool refusedBatch = false;
+    try {
+        path.sampleBatch(sources, targets, [0.5]);
+    } catch (LengthException e) {
+        refusedBatch = true;
+        printline("refused batch: " + e.message);
+    }
+    requireTrue(refusedBatch, "a batch whose times do not match its samples is refused");
+}
+
+void conversionChecks() {
+    AffinePath path = AffinePath.linear();
+    float64[] target = [3.0, 4.0];
+    float64[] state = [1.5, 2.5];
+    float64[] velocity = [2.0, 2.0];
+    float64[] noise = [1.0, 2.0];
+
+    float64[] fromTarget = path.velocityFromTarget(target, state, 0.25);
+    printline("velocity from the target: " + fromTarget);
+    requireClose(fromTarget[0], 2.0, 1e-12, "the velocity recovered from the target");
+    requireClose(fromTarget[1], 2.0, 1e-12, "the velocity recovered from the target");
+
+    float64[] fromNoise = path.velocityFromNoise(noise, state, 0.25);
+    printline("velocity from the noise: " + fromNoise);
+    requireClose(fromNoise[0], 2.0, 1e-12, "the velocity recovered from the noise");
+    requireClose(fromNoise[1], 2.0, 1e-12, "the velocity recovered from the noise");
+
+    float64[] targetBack = path.targetFromVelocity(velocity, state, 0.25);
+    printline("target from the velocity: " + targetBack);
+    requireClose(targetBack[0], 3.0, 1e-12, "the target recovered from the velocity");
+    requireClose(targetBack[1], 4.0, 1e-12, "the target recovered from the velocity");
+
+    float64[] targetFromNoise = path.targetFromNoise(noise, state, 0.25);
+    printline("target from the noise: " + targetFromNoise);
+    requireClose(targetFromNoise[0], 3.0, 1e-12, "the target recovered from the noise");
+    requireClose(targetFromNoise[1], 4.0, 1e-12, "the target recovered from the noise");
+
+    float64[] noiseFromVelocity = path.noiseFromVelocity(velocity, state, 0.25);
+    printline("noise from the velocity: " + noiseFromVelocity);
+    requireClose(noiseFromVelocity[0], 1.0, 1e-12, "the noise recovered from the velocity");
+    requireClose(noiseFromVelocity[1], 2.0, 1e-12, "the noise recovered from the velocity");
+
+    float64[] noiseFromTarget = path.noiseFromTarget(target, state, 0.25);
+    printline("noise from the target: " + noiseFromTarget);
+    requireClose(noiseFromTarget[0], 1.0, 1e-12, "the noise recovered from the target");
+    requireClose(noiseFromTarget[1], 2.0, 1e-12, "the noise recovered from the target");
+
+    bool refused = false;
+    try {
+        path.targetFromNoise(noise, state, 0.0);
+    } catch (ArgumentException e) {
+        refused = true;
+        printline("refused: " + e.message);
+    }
+    requireTrue(refused, "a conversion that is undefined at the start of the path is refused");
+}
+
+void objectiveChecks() {
+    float64[] expected = [2.0, 2.0];
+    float64[] predicted = [2.0, 2.0];
+    printline("exact loss: " + velocityMatchingLoss(predicted, expected));
+    requireClose(velocityMatchingLoss(predicted, expected), 0.0, 1e-12, "the loss of an exact prediction");
+
+    float64[] wrong = [3.0, 3.0];
+    printline("loss: " + velocityMatchingLoss(wrong, expected));
+    requireClose(velocityMatchingLoss(wrong, expected), 1.0, 1e-12, "the loss of a prediction off by one");
+    requireClose(velocityMatchingLoss(wrong, expected, 2.0), 2.0, 1e-12, "the weighted loss of a prediction off by one");
+
+    float64[][] batchPredicted = [
+        [3.0, 3.0],
+        [4.0, 4.0]
+    ];
+    float64[][] batchExpected = [
+        [2.0, 2.0],
+        [2.0, 2.0]
+    ];
+    printline("batch loss: " + batchVelocityMatchingLoss(batchPredicted, batchExpected));
+    requireClose(batchVelocityMatchingLoss(batchPredicted, batchExpected), 2.5, 1e-12, "the loss over a batch");
+
+    RandomSource random = new RandomSource(2026);
+    float64[] times = sampleTrainingTimes(4, random);
+    printline("training times: " + times);
+    requireTrue(times.length == 4, "the sampled training times hold one entry per sample");
+    bool inRange = true;
+    for (int index = 0; index < times.length; index++) {
+        if (times[index] < 0.0 || times[index] >= 1.0) {
+            inRange = false;
+        }
+    }
+    requireTrue(inRange, "the sampled training times lie in the unit interval");
+}
+
+void integrationChecks() {
+    AffinePath path = AffinePath.linear();
+    float64[] source = [1.0, 2.0];
+    float64[] target = [3.0, 4.0];
+    ConditionalVelocityField field = new ConditionalVelocityField(path, source, target);
+
+    float64[] startVelocity = field.velocity(source, 0.0);
+    printline("field velocity at the start: " + startVelocity);
+    requireClose(startVelocity[0], 2.0, 1e-12, "the conditional velocity at the start");
+
+    float64[][] euler = integrateVelocityField(field, source, 100, 0.0, 1.0, IntegrationMethod.Euler);
+    float64[] eulerEnd = euler[euler.length - 1];
+    printline("euler states: " + euler.length);
+    printline("euler end: " + eulerEnd);
+    requireClose(eulerEnd[0], 3.0, 1e-9, "the integrated state reaches the target");
+    requireClose(eulerEnd[1], 4.0, 1e-9, "the integrated state reaches the target");
+
+    float64[][] heun = integrateVelocityField(field, source, 100, 0.0, 1.0, IntegrationMethod.Heun);
+    float64[] heunEnd = heun[heun.length - 1];
+    printline("heun end: " + heunEnd);
+    requireClose(heunEnd[0], 3.0, 1e-9, "the integrated state reaches the target");
+    requireClose(heunEnd[1], 4.0, 1e-9, "the integrated state reaches the target");
+
+    float64[][] midpoint = integrateVelocityField(field, source, 100, 0.0, 1.0, IntegrationMethod.Midpoint);
+    float64[] midpointEnd = midpoint[midpoint.length - 1];
+    printline("midpoint end: " + midpointEnd);
+    requireClose(midpointEnd[0], 3.0, 1e-9, "the integrated state reaches the target");
+    requireClose(midpointEnd[1], 4.0, 1e-9, "the integrated state reaches the target");
+
+    float64[] firstStep = eulerStep(source, startVelocity, 0.01);
+    printline("one euler step: " + firstStep);
+    requireClose(firstStep[0], 1.02, 1e-12, "one euler step");
+    requireClose(firstStep[1], 2.02, 1e-12, "one euler step");
+}
+
+void couplingChecks() {
+    float64[][] sources = [
+        [0.0, 0.0],
+        [10.0, 10.0]
+    ];
+    float64[][] targets = [
+        [9.0, 9.0],
+        [1.0, 1.0]
+    ];
+
+    CoupledBatch identity = SourceTargetCoupling.identity().couple(sources, targets);
+    printline("identity pairing: " + identity.sources[0][0]);
+    requireClose(identity.sources[0][0], 0.0, 1e-12, "the identity pairing keeps the order");
+
+    CoupledBatch nearest = SourceTargetCoupling.nearestSource().couple(sources, targets);
+    printline("nearest pairing: " + nearest.sources[0][0]);
+    printline("nearest pairing second: " + nearest.sources[1][0]);
+    requireClose(nearest.sources[0][0], 10.0, 1e-12, "the nearest pairing takes the closest source");
+    requireClose(nearest.sources[1][0], 0.0, 1e-12, "the nearest pairing takes the closest source");
+    requireClose(nearest.targets[0][0], 9.0, 1e-12, "the nearest pairing keeps the target order");
+}
+
+void numericCoreChecks() {
+    printline("inverse tangent of one: " + inverseTangent(1.0));
+    printline("inverse tangent of a half: " + inverseTangent(0.5));
+    printline("inverse tangent of a negative: " + inverseTangent(-2.5));
+    printline("inverse tangent of ten: " + inverseTangent(10.0));
+    requireClose(inverseTangent(0.0), 0.0, 1e-15, "the inverse tangent of zero");
+    requireClose(inverseTangent(1.0), 0.7853981633974483, 1e-12, "the inverse tangent of one");
+    requireClose(inverseTangent(0.5), 0.4636476090008061, 1e-12, "the inverse tangent of a half");
+    requireClose(inverseTangent(-2.5), -1.1902899496825317, 1e-12, "the inverse tangent of a negative");
+    requireClose(inverseTangent(10.0), 1.4711276743037347, 1e-12, "the inverse tangent of ten");
+
+    printline("sum: " + addVectors([1.0, 2.0], [3.0, 4.0]));
+    printline("difference: " + subtractVectors([3.0, 4.0], [1.0, 2.0]));
+    printline("scaled: " + scaleVector([1.0, 2.0], 2.0));
+    printline("added scaled: " + addScaledVectors([1.0, 2.0], [3.0, 4.0], 0.5));
+    printline("dot product: " + dotProduct([1.0, 2.0], [3.0, 4.0]));
+    printline("sum of squares: " + sumOfSquares([3.0, 4.0]));
+    printline("squared differences: " + squaredDifferences([1.0, 2.0], [3.0, 4.0]));
+    requireClose(dotProduct([1.0, 2.0], [3.0, 4.0]), 11.0, 1e-12, "the dot product");
+    requireClose(sumOfSquares([3.0, 4.0]), 25.0, 1e-12, "the sum of squares");
+
+    RandomSource random = new RandomSource(99);
+    float64[] noise = random.nextGaussianVector(3);
+    printline("noise: " + noise);
+    requireTrue(noise.length == 3, "the sampled noise holds one value per component");
+}
+
+void requireClose(float64 actual, float64 expected, float64 tolerance, string description) {
+    float64 difference = actual - expected;
+    if (difference < 0.0) {
+        difference = -difference;
+    }
+    if (difference > tolerance) {
+        printline("FAIL: " + description + " expected " + expected + " but got " + actual);
+        throw description;
+    }
+}
+
+void requireTrue(bool condition, string description) {
+    if (!condition) {
+        printline("FAIL: " + description);
+        throw description;
+    }
+}

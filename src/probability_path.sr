@@ -1,0 +1,144 @@
+mod export probability_path;
+
+import * from ndarray;
+
+import * from schedule;
+
+import { ArgumentException, LengthException } from exception;
+
+public class PathSample {
+    private prop float64[] source;
+    private prop float64[] target;
+    private prop float64 time;
+    private prop float64[] state;
+    private prop float64[] velocity;
+
+    construct(float64[] source, float64[] target, float64 time, float64[] state, float64[] velocity) {
+        this.source = source;
+        this.target = target;
+        this.time = time;
+        this.state = state;
+        this.velocity = velocity;
+    }
+
+    public float64[] source() {
+        return this.source;
+    }
+
+    public float64[] target() {
+        return this.target;
+    }
+
+    public float64 time() {
+        return this.time;
+    }
+
+    public float64[] state() {
+        return this.state;
+    }
+
+    public float64[] velocity() {
+        return this.velocity;
+    }
+}
+
+public class AffinePath {
+    private prop TimeSchedule schedule;
+
+    construct(TimeSchedule schedule) {
+        this.schedule = schedule;
+    }
+
+    public static AffinePath linear() {
+        return new AffinePath(TimeSchedule.linear());
+    }
+
+    public static AffinePath withSchedule(TimeSchedule schedule) {
+        return new AffinePath(schedule);
+    }
+
+    public TimeSchedule timeSchedule() {
+        return this.schedule;
+    }
+
+    public PathSample sample(float64[] source, float64[] target, float64 time) {
+        requireSameLength(source, target, "the source and the target sample");
+        ScheduleCoefficients coefficients = this.schedule.coefficients(time);
+        float64[] state = addScaledVectors(scaleVector(source, coefficients.sigma()), target, coefficients.alpha());
+        float64[] velocity = addScaledVectors(scaleVector(source, coefficients.sigmaDerivative()), target, coefficients.alphaDerivative());
+        return new PathSample(source, target, time, state, velocity);
+    }
+
+    public PathSample[] sampleBatch(float64[][] sources, float64[][] targets, float64[] times) {
+        if (sources.length != targets.length) {
+            throw new LengthException("the source and the target batch: " + sources.length + " and " + targets.length + " samples");
+        }
+        if (sources.length != times.length) {
+            throw new LengthException("the batch and the times: " + sources.length + " and " + times.length + " entries");
+        }
+        PathSample[] samples = [];
+        for (int index = 0; index < sources.length; index++) {
+            samples.add(this.sample(sources[index], targets[index], times[index]));
+        }
+        return samples;
+    }
+
+    public float64[] velocityFromTarget(float64[] target, float64[] state, float64 time) {
+        requireSameLength(target, state, "the target sample and the state");
+        ScheduleCoefficients coefficients = this.schedule.coefficients(time);
+        float64 first = coefficients.sigmaDerivative() / requireNonZero(coefficients.sigma(), "the velocity from a target is undefined where the spread vanishes");
+        float64 second = (coefficients.alphaDerivative() * coefficients.sigma() - coefficients.sigmaDerivative() * coefficients.alpha()) / coefficients.sigma();
+        return addScaledVectors(scaleVector(state, first), target, second);
+    }
+
+    public float64[] velocityFromNoise(float64[] noise, float64[] state, float64 time) {
+        requireSameLength(noise, state, "the noise and the state");
+        ScheduleCoefficients coefficients = this.schedule.coefficients(time);
+        float64 first = coefficients.alphaDerivative() / requireNonZero(coefficients.alpha(), "the velocity from noise is undefined where the signal vanishes");
+        float64 second = (coefficients.sigmaDerivative() * coefficients.alpha() - coefficients.alphaDerivative() * coefficients.sigma()) / coefficients.alpha();
+        return addScaledVectors(scaleVector(state, first), noise, second);
+    }
+
+    public float64[] targetFromVelocity(float64[] velocity, float64[] state, float64 time) {
+        requireSameLength(velocity, state, "the velocity and the state");
+        ScheduleCoefficients coefficients = this.schedule.coefficients(time);
+        float64 denominator = coefficients.alphaDerivative() * coefficients.sigma() - coefficients.sigmaDerivative() * coefficients.alpha();
+        float64 first = -coefficients.sigmaDerivative() / requireNonZero(denominator, "the target from a velocity is undefined where the path has no unique direction");
+        float64 second = coefficients.sigma() / denominator;
+        return addScaledVectors(scaleVector(state, first), velocity, second);
+    }
+
+    public float64[] targetFromNoise(float64[] noise, float64[] state, float64 time) {
+        requireSameLength(noise, state, "the noise and the state");
+        ScheduleCoefficients coefficients = this.schedule.coefficients(time);
+        float64 signal = requireNonZero(coefficients.alpha(), "the target from noise is undefined where the signal vanishes");
+        float64 first = 1.0 / signal;
+        float64 second = -coefficients.sigma() / signal;
+        return addScaledVectors(scaleVector(state, first), noise, second);
+    }
+
+    public float64[] noiseFromVelocity(float64[] velocity, float64[] state, float64 time) {
+        requireSameLength(velocity, state, "the velocity and the state");
+        ScheduleCoefficients coefficients = this.schedule.coefficients(time);
+        float64 denominator = coefficients.sigmaDerivative() * coefficients.alpha() - coefficients.alphaDerivative() * coefficients.sigma();
+        float64 first = -coefficients.alphaDerivative() / requireNonZero(denominator, "the noise from a velocity is undefined where the path has no unique direction");
+        float64 second = coefficients.alpha() / denominator;
+        return addScaledVectors(scaleVector(state, first), velocity, second);
+    }
+
+    public float64[] noiseFromTarget(float64[] target, float64[] state, float64 time) {
+        requireSameLength(target, state, "the target sample and the state");
+        ScheduleCoefficients coefficients = this.schedule.coefficients(time);
+        float64 spread = requireNonZero(coefficients.sigma(), "the noise from a target is undefined where the spread vanishes");
+        float64 first = 1.0 / spread;
+        float64 second = -coefficients.alpha() / spread;
+        return addScaledVectors(scaleVector(state, first), target, second);
+    }
+}
+
+private float64 requireNonZero(float64 value, string description) {
+    if (value == 0.0) {
+        throw new ArgumentException(description);
+    }
+    return value;
+}

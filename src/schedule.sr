@@ -1,0 +1,147 @@
+mod export schedule;
+
+import * from math;
+
+import * from ndarray;
+
+import { ArgumentOutOfRangeException } from exception;
+
+enum ScheduleKind {
+    Linear,
+    Polynomial,
+    VariancePreserving,
+    LinearVariancePreserving,
+    Cosine
+}
+
+public class ScheduleCoefficients {
+    private prop float64 alpha;
+    private prop float64 sigma;
+    private prop float64 alphaDerivative;
+    private prop float64 sigmaDerivative;
+
+    construct(float64 alpha, float64 sigma, float64 alphaDerivative, float64 sigmaDerivative) {
+        this.alpha = alpha;
+        this.sigma = sigma;
+        this.alphaDerivative = alphaDerivative;
+        this.sigmaDerivative = sigmaDerivative;
+    }
+
+    public float64 alpha() {
+        return this.alpha;
+    }
+
+    public float64 sigma() {
+        return this.sigma;
+    }
+
+    public float64 alphaDerivative() {
+        return this.alphaDerivative;
+    }
+
+    public float64 sigmaDerivative() {
+        return this.sigmaDerivative;
+    }
+
+    public float64 signalToNoiseRatio() {
+        return this.alpha / this.sigma;
+    }
+}
+
+public class TimeSchedule {
+    private prop ScheduleKind kind;
+    private prop float64 degree;
+    private prop float64 betaMinimum;
+    private prop float64 betaMaximum;
+
+    construct(ScheduleKind kind, float64 degree, float64 betaMinimum, float64 betaMaximum) {
+        this.kind = kind;
+        this.degree = degree;
+        this.betaMinimum = betaMinimum;
+        this.betaMaximum = betaMaximum;
+    }
+
+    public static TimeSchedule linear() {
+        return new TimeSchedule(ScheduleKind.Linear, 1.0, 0.1, 20.0);
+    }
+
+    public static TimeSchedule polynomial(float64 degree) {
+        if (degree <= 0.0) {
+            throw new ArgumentOutOfRangeException("the polynomial degree must be positive");
+        }
+        return new TimeSchedule(ScheduleKind.Polynomial, degree, 0.1, 20.0);
+    }
+
+    public static TimeSchedule variancePreserving(float64 betaMinimum, float64 betaMaximum) {
+        if (betaMaximum <= betaMinimum) {
+            throw new ArgumentOutOfRangeException("the upper beta must be greater than the lower beta");
+        }
+        return new TimeSchedule(ScheduleKind.VariancePreserving, 1.0, betaMinimum, betaMaximum);
+    }
+
+    public static TimeSchedule linearVariancePreserving() {
+        return new TimeSchedule(ScheduleKind.LinearVariancePreserving, 1.0, 0.1, 20.0);
+    }
+
+    public static TimeSchedule cosine() {
+        return new TimeSchedule(ScheduleKind.Cosine, 1.0, 0.1, 20.0);
+    }
+
+    public ScheduleKind kind() {
+        return this.kind;
+    }
+
+    public ScheduleCoefficients coefficients(float64 time) {
+        if (this.kind == ScheduleKind.Linear) {
+            return new ScheduleCoefficients(time, 1.0 - time, 1.0, -1.0);
+        }
+        if (this.kind == ScheduleKind.Polynomial) {
+            float64 power = math.pow(time, this.degree);
+            float64 rate = this.degree * math.pow(time, this.degree - 1.0);
+            return new ScheduleCoefficients(power, 1.0 - power, rate, -rate);
+        }
+        if (this.kind == ScheduleKind.VariancePreserving) {
+            float64 lower = this.betaMinimum;
+            float64 upper = this.betaMaximum;
+            float64 remaining = 1.0 - time;
+            float64 accumulated = 0.5 * remaining * remaining * (upper - lower) + remaining * lower;
+            float64 accumulatedRate = -remaining * (upper - lower) - lower;
+            float64 decay = math.exp(-accumulated);
+            float64 spread = math.sqrt(1.0 - decay);
+            return new ScheduleCoefficients(
+                math.exp(-0.5 * accumulated),
+                spread,
+                -0.5 * accumulatedRate * math.exp(-0.5 * accumulated),
+                0.5 * accumulatedRate * decay / spread);
+        }
+        if (this.kind == ScheduleKind.LinearVariancePreserving) {
+            float64 spread = math.sqrt(1.0 - time * time);
+            return new ScheduleCoefficients(time, spread, 1.0, -time / spread);
+        }
+        float64 halfTurn = math.pi / 2.0;
+        return new ScheduleCoefficients(
+            math.sin(halfTurn * time),
+            math.cos(halfTurn * time),
+            halfTurn * math.cos(halfTurn * time),
+            -halfTurn * math.sin(halfTurn * time));
+    }
+
+    public float64 timeFromSignalToNoise(float64 ratio) {
+        if (this.kind == ScheduleKind.Linear) {
+            return ratio / (1.0 + ratio);
+        }
+        if (this.kind == ScheduleKind.Polynomial) {
+            return math.pow(ratio / (1.0 + ratio), 1.0 / this.degree);
+        }
+        if (this.kind == ScheduleKind.VariancePreserving) {
+            float64 lower = this.betaMinimum;
+            float64 upper = this.betaMaximum;
+            float64 accumulated = -math.ln(ratio * ratio / (ratio * ratio + 1.0));
+            return 1.0 - (-lower + math.sqrt(lower * lower + 2.0 * (upper - lower) * accumulated)) / (upper - lower);
+        }
+        if (this.kind == ScheduleKind.LinearVariancePreserving) {
+            return math.sqrt(ratio * ratio / (1.0 + ratio * ratio));
+        }
+        return 2.0 * inverseTangent(ratio) / math.pi;
+    }
+}

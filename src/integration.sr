@@ -1,0 +1,70 @@
+mod export integration;
+
+import * from ndarray;
+
+import * from velocity;
+
+enum IntegrationMethod {
+    Euler,
+    Midpoint,
+    Heun
+}
+
+public float64[] eulerStep(float64[] state, float64[] velocity, float64 stepSize) {
+    requireSameLength(state, velocity, "the state and the velocity");
+    return addScaledVectors(state, velocity, stepSize);
+}
+
+public float64[] midpointState(float64[] state, float64[] velocity, float64 stepSize) {
+    requireSameLength(state, velocity, "the state and the velocity");
+    return addScaledVectors(state, velocity, stepSize / 2.0);
+}
+
+public float64[] endpointState(float64[] state, float64[] velocity, float64 stepSize) {
+    requireSameLength(state, velocity, "the state and the velocity");
+    return addScaledVectors(state, velocity, stepSize);
+}
+
+public float64[] midpointStep(float64[] state, float64[] velocityAtMidpoint, float64 stepSize) {
+    requireSameLength(state, velocityAtMidpoint, "the state and the velocity");
+    return addScaledVectors(state, velocityAtMidpoint, stepSize);
+}
+
+public float64[] heunStep(float64[] state, float64[] velocityAtStart, float64[] velocityAtEnd, float64 stepSize) {
+    requireSameLength(velocityAtStart, velocityAtEnd, "the two velocities");
+    float64[] average = scaleVector(addVectors(velocityAtStart, velocityAtEnd), 0.5);
+    return addScaledVectors(state, average, stepSize);
+}
+
+public float64[][] integrateVelocityField(ConditionalVelocityField field, float64[] initialState, int stepCount, float64 startTime, float64 endTime, IntegrationMethod method) {
+    if (stepCount <= 0) {
+        return [initialState];
+    }
+    float64 stepSize = (endTime - startTime) / float64(stepCount);
+    float64 time = startTime;
+    float64[] state = initialState;
+    float64[][] trajectory = [];
+    trajectory.add(state);
+    for (int step = 0; step < stepCount; step++) {
+        state = advanceState(field, state, time, stepSize, method);
+        time += stepSize;
+        trajectory.add(state);
+    }
+    return trajectory;
+}
+
+private float64[] advanceState(ConditionalVelocityField field, float64[] state, float64 time, float64 stepSize, IntegrationMethod method) {
+    if (method == IntegrationMethod.Midpoint) {
+        float64[] atStart = field.velocity(state, time);
+        float64[] middle = midpointState(state, atStart, stepSize);
+        float64[] atMiddle = field.velocity(middle, time + stepSize / 2.0);
+        return midpointStep(state, atMiddle, stepSize);
+    }
+    if (method == IntegrationMethod.Heun) {
+        float64[] atStart = field.velocity(state, time);
+        float64[] end = endpointState(state, atStart, stepSize);
+        float64[] atEnd = field.velocity(end, time + stepSize);
+        return heunStep(state, atStart, atEnd, stepSize);
+    }
+    return eulerStep(state, field.velocity(state, time), stepSize);
+}
