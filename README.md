@@ -1,4 +1,4 @@
-# flow_matching
+# Flow Matching
 
 Flow matching for Silver: the probability paths that carry a source sample to
 a target sample, the time schedules that shape those paths, the training
